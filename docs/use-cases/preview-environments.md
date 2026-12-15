@@ -151,7 +151,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # ... configure kubeconfig for your cluster ...
-      - uses: metalbear-co/mirrord-preview@main
+      - uses: metalbear-co/mirrord-preview@master
         with:
           action: start
           target: deployment/my-app
@@ -165,7 +165,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # ... configure kubeconfig for your cluster ...
-      - uses: metalbear-co/mirrord-preview@main
+      - uses: metalbear-co/mirrord-preview@master
         with:
           action: stop
           key: pr-${{ github.event.repository.name }}-${{ github.event.pull_request.number }}
