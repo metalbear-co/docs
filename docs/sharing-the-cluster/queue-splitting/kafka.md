@@ -157,6 +157,8 @@ Each entry in the `spec.queues` list describes one or more Kafka queues consumed
   * `valueSelector` - a selector extracting the topic name from the variable's value: nested keys (`.kafka.topic`) and `.[]` to iterate object values, or the arrays of a mounted file. Useful when the value holds JSON rather than a plain name. Pipes, functions, and other jq operators are not supported.
   * `valuePattern` - a regex used when the topic name is embedded in a larger string. The capture group (named `value`, otherwise the first group) marks the part that is the name; only that part is swapped for the temporary topic and the surrounding text is kept as-is.
   * `containerNames` - limit to specific containers (optional, defaults to all non-infra containers).
+
+  A topic name that starts with `^` is a regular expression. See [Subscribing by Regular Expression](kafka.md#subscribing-by-regular-expression).
 *   One of the following must be set:
 
     * `appConfig.groupId` - how the application discovers the consumer Kafka group id. Use for standard Kafka consumers. The operator's forwarder joins this group, and the consumer's environment is left untouched.
@@ -193,14 +195,29 @@ See [Queue Names in Mounted Config Files](../queue-splitting.md#queue-names-in-m
 
 ## Additional Options
 
+### Subscribing by Regular Expression
+
+_Supported in mirrord Operator version 3.253.0 or later_
+
+If the consumer subscribes to topics by regular expression, point `appConfig.topic` at the expression as you would at a topic name. The operator reads a value that starts with `^` as a regular expression, and splits every topic it matches. The expression is a POSIX extended one that can match anywhere in the topic name, as in librdkafka.
+
+* At least one topic must match when the split starts.
+* The operator looks for new topics every 30 seconds, and adds those that match to the running split. The deployed and local applications then have to notice their temporary topics themselves, which takes up to five minutes with the default client settings. One that starts from `latest` can miss messages sent before that.
+* When a matched topic is deleted, it is no longer read, and the split goes on with the others.
+* Two kinds of split keep the topics they started with: that of a Kafka Streams application, and that of queues in different consumer groups that read the topic from the same place in a mounted file. There, a topic created while the split runs is not split, and deleting a matched topic can end the split. The application reads the new topic once the split ends, from where its `auto.offset.reset` says, so with `latest` it skips what was sent before that.
+* The operator's Kafka user needs the `Describe` permission on every topic the expression matches. Without it on a topic, the deployed application does not read that topic while the split runs.
+* With `mirrord.client_implementation: java`, the Kafka sidecar image must be the one of the same operator release.
+* A Java `Pattern` that does not start with `^` is read as a topic name.
+* Kafka branching does not support regular expressions.
+
 ### Customizing Temporary Kafka Queue Names
 
 To serve Kafka splitting sessions, the mirrord operator creates temporary queues in the Kafka cluster. The default format for their names is as follows:
 
-* `mirrord-tmp-1234567890-fallback-topic-original-topic` - for the fallback queue (unfiltered messages, consumed by the deployed workload).
-* `mirrord-tmp-0987654321-original-topic` - for the user queues (filtered messages, consumed by local applications running with mirrord).
+* `mirrord-tmp-abcdefghij0a1b2c3d-fallback-original-topic` - for the fallback queue (unfiltered messages, consumed by the deployed workload).
+* `mirrord-tmp-klmnopqrst0a1b2c3d-original-topic` - for the user queues (filtered messages, consumed by local applications running with mirrord).
 
-Note that the random characters will be unique for each temporary queue created by the operator.
+Note that the random letters will be unique for each temporary queue created by the operator, except that the topics matched by one [regular expression](kafka.md#subscribing-by-regular-expression) share them: one set of letters for the fallback queues, and one for the queues of each user.
 
 You can adjust the format of the created queue names to suit your needs (RBAC, security, policies, etc.), using the `OPERATOR_KAFKA_SPLITTING_TOPIC_FORMAT` environment variable of the mirrord operator, or the `operator.kafkaSplittingTopicFormat` helm chart value. The default value is:
 
@@ -208,7 +225,7 @@ You can adjust the format of the created queue names to suit your needs (RBAC, s
 
 The provided format must contain the three variables: `{{RANDOM}}`, `{{FALLBACK}}` and `{{ORIGINAL_TOPIC}}`.
 
-* `{{RANDOM}}` will resolve to random characters.
+* `{{RANDOM}}` will resolve to 10 random letters, followed by an 8-character hash of the original topic from mirrord operator `3.253.0` on. The hash is left out when it would make the name longer than Kafka's limit of 249 characters, and the names of temporary consumer groups never have it.
 * `{{FALLBACK}}` will resolve either to `-fallback-` or `-` literal.
 * `{{ORIGINAL_TOPIC}}` will resolve to the name of the original topic that is being split.
 
